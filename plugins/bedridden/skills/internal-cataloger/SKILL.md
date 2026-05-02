@@ -1,0 +1,130 @@
+---
+name: internal-cataloger
+description: |
+  Obsidian vault 全 vault 本地編目 skill。Chain A 第三棒：在 vault-cataloger 完成 Bedridden 端
+  編目後執行，掃描整個 Obsidian vault（含未公開檔），產出本地專用儀表板含每檔狀態、
+  下一步、引用負債、字數完成度。輸出永不上 git，只給使用者個人查找與管理用。
+  
+  使用觸發條件：
+  - 「更新 internal catalog」「重編內部目錄」「掃 vault 看現況」
+  - 「我的草稿清單」「次日要做什麼」「哪些檔案 wip」
+  - 「引用負債」「TODO 清單」「未補充查證」
+  - 「我的 vault dashboard」「Obsidian 內部編目」
+  - Chain A 自動觸發：vault-cataloger 完成後鏈式呼叫
+  
+  不要 trigger 於：
+  - Bedridden Library 公開編目（用 vault-cataloger）
+  - 同步檔案 / git push（用 vault-curator）
+  - 寫文章（用 longform-* skill）
+
+requires:
+  - vault-cataloger (Chain A 上游；input contract: 通知本日已 sync)
+  - output-supervisor (鏈式觸發)
+---
+
+# internal-cataloger
+
+> 「全 vault 內務管家」。掃描整個 Obsidian vault（不只 Basic\），產出儀表板：每檔狀態、下一步、引用負債、字數完成度。輸出在 vault 根目錄 `_internal-catalog\`，永不進 git。
+
+## 涵蓋範圍
+
+整個 `D:\Obsidian\TorchBase\TorchBased\Claude workspace\`，包括：
+
+- `Basic\`（即 vault-curator 的 Source A，但 internal 看全部，不只白名單）
+- 其他 vault 子資料夾（不被 vault-curator 同步的）
+- 草稿、私人筆記、研究素材、會議記錄等所有檔案
+
+排除：
+
+- `.obsidian/`（Obsidian 設定）
+- `.trash/` 或 `.recycle/`
+- `_internal-catalog/` 自己（避免自我索引）
+
+## 範圍紀律
+
+本 skill **只**讀 Obsidian vault，**只**寫到 `_internal-catalog\`。
+
+- 不碰 Bedridden Library（那是 vault-curator 與 vault-cataloger 的責任）
+- 不修改 vault 內任何「使用者內容檔」（per I-9：只提醒，不主動改 frontmatter）
+- 不做 git 操作
+
+## 執行流程
+
+### Step 1: 環境檢查
+
+- vault root 存在？
+- `_internal-catalog\` 存在？若否：mkdir + 寫初始 dashboard 模板
+- 上次 snapshot（`.snapshot.json`）是否合法？若否：忽略，視為首次跑
+
+### Step 2: 全 vault 掃描
+
+**讀** `references/scan_engine.md` 取得演算法。對 vault 走訪所有檔案：
+
+- 解析 frontmatter（status, category, target_word_count, next_action, priority, blocked_by, abandoned_at）
+- 計算字數
+- 掃描內文「引用負債」記號（**讀** `references/citation_debt.md`）
+- 收集每檔的 metadata 到內部 dict
+
+無 frontmatter 的檔案 status 自動算 `untagged`。
+
+### Step 3: 聚合
+
+分組整理：
+
+- 按 status（draft / wip / blocked / abandoned / published / private / untagged）
+- 按資料夾（取第一層子資料夾名）
+- Next Actions：所有 frontmatter `next_action` 非空的，按 priority + mtime 排序
+- 引用負債：所有掃描到的 TODO 記號彙總
+
+### Step 4: 寫 dashboard
+
+**讀** `references/dashboard_schema.md`。重寫 `_internal-catalog/00-DASHBOARD.md`，**完整重生成**（不 in-place edit）。
+
+### Step 5: 更新 CHANGELOG 與 snapshot
+
+- prepend 當日區塊到 `_internal-catalog/CHANGELOG.md`：含本日新增、修改、status 變化、新 untagged 檔
+- 寫 `_internal-catalog/.snapshot.json`：所有檔案的 (mtime, status, word_count) 用於下次比對
+
+### Step 6: 升級判斷
+
+當 total_files > 500 → 提醒使用者升級為多檔結構（不自動拆，只提醒）：
+
+- `_internal-catalog/_by-status/`、`_by-folder/`、`_by-action/` 子目錄
+- 升級流程在 `references/dashboard_schema.md` §upgrade
+
+### Step 7: chain output-supervisor
+
+per `audit_checklist.md`，傳入：
+
+- target_file: `_internal-catalog/00-DASHBOARD.md`
+- source_skill: internal-cataloger
+
+排程模式：自動繼續，FAIL 寫到 LAST_RUN_STATUS
+
+互動模式：呈現結果
+
+## 讀取與偵測
+
+- **Frontmatter 欄位**：status、category、target_word_count、next_action、priority、blocked_by、abandoned_at、hide_from_dashboard（詳見 `references/scan_engine.md`）。無 frontmatter → status = `untagged`。
+- **引用負債 pattern**（4 種）：`[TODO: ...]`、`[需查證]`、`[?]`（引用 context 附近）、`[CITATION-NEEDED]`。詳見 `references/citation_debt.md`。
+
+## Obsidian 排除設定
+
+`_internal-catalog/` 在 vault 根目錄會被 Obsidian 顯示。建議使用者在 Settings → Files & Links → Excluded files 加入 `_internal-catalog/`。詳見 `references/obsidian_setup.md`，生成完 5 支 skill 後會提供完整教學（per I-5）。
+
+## 與 vault-cataloger 的責任分工
+
+| 面向 | vault-cataloger | internal-cataloger |
+|------|-----------------|---------------------|
+| 對象 | Bedridden Library | 整個 Obsidian vault |
+| 進 git | 是 | 否 |
+| 連結格式 | 相對路徑 markdown | wikilinks |
+| 含未公開檔 | 否 | 是 |
+
+## 失敗處理
+
+詳見 `references/scan_engine.md` §失敗處理。原則：個別檔案失敗 graceful degrade（跳過記錄，整體 WARN）；環境級失敗（vault root 不存在、寫入權限不足）→ FAIL 停下。
+
+## audit_checklist.md
+
+本 skill 為「內容產出型」，**強制鏈式觸發 output-supervisor**（即使輸出純本地）。儀表板的一致性對使用者個人查找仍重要。

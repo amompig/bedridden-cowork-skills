@@ -1,0 +1,19 @@
+﻿{
+    "$schema":  "https://anthropic.com/claude-code/marketplace.schema.json",
+    "name":  "bedridden",
+    "description":  "Bedridden personal marketplace (clinical, engineering, writing skills)",
+    "owner":  {
+                  "name":  "Bedridden"
+              },
+    "plugins":  [
+                    {
+                        "name":  "bedridden",
+                        "description":  "Bedridden personal skill collection (48 skills)",
+                        "author":  {
+                                       "name":  "Bedridden"
+                                   },
+                        "source":  "./plugins/bedridden",
+                        "category":  "productivity"
+                    }
+                ]
+}

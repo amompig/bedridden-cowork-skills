@@ -1,0 +1,117 @@
+---
+name: longform-writer
+description: |
+  長文撰寫 skill。讀取 longform-architect 鎖定的 structures/<slug>.md，
+  執行三段式產出：(1) 風格樣本草稿請使用者確認、(2) 全篇撰寫、(3) chain output-supervisor 稽核。
+  寫作風格為長文敘事，僅允許文章開頭的條列摘要，章節內須敘述化展開。
+  引用範圍限 Google Scholar 公開資料庫（peer-reviewed / preprint / thesis / gov-tech-report）。
+  
+  使用觸發條件：
+  - 「依此架構撰寫」「開始寫」「開寫」「continue writing」（架構通過後）
+  - 「交棒給 writer」「叫 writer 開寫」（從 architect 交棒）
+  - 「繼續寫 <slug>」（接續中斷的寫作）
+  - 接力觸發：longform-architect 寫完 structures/<slug>.md 並使用者同意交棒
+  
+  不要 trigger 於：
+  - 沒有 structures/<slug>.md 的情況（先用 longform-architect 規劃）
+  - 短文（<1000 字）：直接寫即可
+  - 改寫既有文章（不在本 skill 範疇）
+
+requires:
+  - longform-architect (Chain B 上游；input contract: structures/<slug>.md)
+  - output-supervisor (鏈式觸發)
+---
+
+# longform-writer
+
+> 「依架構交付的長文撰寫員」。讀 architect 鎖定的 structure 檔，三段式產出：風格樣本 → 全文撰寫 → 自檢 + 稽核。
+
+## 核心紀律
+
+1. **不討論架構**：發現架構有缺陷 → 停下提示使用者去找 architect（不自己改）。
+2. **不偏離 structure 檔的「必寫關鍵主張」與「writer 不該做的事」**。
+3. **章節間 gate**：每章寫完等使用者「繼續」（per W-1 預設逐章交付）。
+4. **無排程支援**：寫長文不能排程（per W-2，自動寫長文降品質）。
+
+## 接手 input
+
+從 longform-architect chain 過來，或使用者明示。input：
+
+- structure 檔路徑：`D:\Obsidian\TorchBase\TorchBased\Claude workspace\Basic\structures\<slug>.md`
+
+驗證 structure 檔：
+
+- 檔案存在
+- frontmatter `status` == `locked-for-writer`
+- 必要欄位完整（title, target_word_count, audience, genre, template, revision）
+
+驗證失敗 → 拒絕接手，提示使用者先讓 architect 處理。
+
+## 四階段流程
+
+### Stage 0: 接 structure + 模式選擇
+
+讀完 structure 檔後印標題、字數、讀者、章節數、模板給使用者，並請選撰寫模式（逐章交付 / 全文一氣呵成 / 先寫 outline 擴充）。詳見 `references/writing_modes.md`。
+
+### Stage 1: 風格樣本草稿
+
+寫 300-500 字樣本（開頭條列摘要 + 第一章前段），印給使用者確認風格、語氣、引用標示。模稜兩可必須反問。詳見 `references/style_rules.md`。
+
+### Stage 2: 全文撰寫
+
+依選定模式行動。逐章交付模式核心：每章寫完做小自檢（字數、必寫主張、無 GPT-ism、引用格式），印章節，等使用者「繼續」。詳見 `references/writing_modes.md`、`references/citation_rules.md`。
+
+不確定引用 metadata 時主動建議使用者鏈式觸發 lit-search skill（per W-7），但 writer **不主動鏈**。
+
+### Stage 3: 自檢 + chain output-supervisor
+
+#### 自檢
+
+per `references/self_review.md`：字數 ±25%、無孤立條列段落、必寫主張覆蓋、引用 4 類允許來源、引用格式統一、無殘留 TODO。
+
+自檢 FAIL → 修正後重跑。連續 3 次仍 FAIL → 停下提示使用者人工介入（per W-2 立場）。
+
+#### 落地
+
+自檢 PASS → 寫到 `Basic\published\<category>\<slug>.md`。category 從 frontmatter 決定。drafts/ 中途檔保留（per W-5 不進 git，由 curator 白名單排除）。
+
+#### chain output-supervisor
+
+per `audit_checklist.md`，傳入 target_file 與 source_skill。
+
+- supervisor PASS → 寫完
+- supervisor WARN → 提示但不阻擋
+- supervisor FAIL → frontmatter `status: awaiting-review`，問使用者要不要修正
+
+## 寫作風格規範
+
+詳見 `references/style_rules.md`。簡述強制規則：
+
+1. 開頭可有條列摘要（最多 5 點）
+2. 正文章節內必須敘述化（無孤立條列段落）
+3. 條列僅限例外場景：並列項目（前後敘述包裹）、References、表格
+4. 引用標示：`[author, year]` inline + References 章節
+5. 語氣：學術冷靜，避免「我覺得」「個人猜想」
+6. 避免 GPT-ism 起手式（「在快速變遷的世界中」「眾所週知」）
+
+## 領域模板
+
+per `references/domain_writing.md`，medical-imrad 與 stem-imrad 結構與內容要求不同。generic 模板下硬寫，但 frontmatter 標 `template: generic`，supervisor 加 WARN（per W-4）。
+
+## 引用合法性
+
+詳見 `references/citation_rules.md`。4 類允許來源：peer-reviewed `[author, year]`、preprint `[author, year, PREPRINT]`、學位論文 `[author, year, THESIS]`、機構/政府報告 `[author/org, year, REPORT]`。
+
+中英混雜文章：References 全用英文 metadata（per W-8）。
+
+## 不該做的事
+
+- 不重新規劃章節（structure 是合約）
+- 不主動鏈 cataloger 或 curator（per W-9 等次日 Chain A）
+- 不省略「必寫的關鍵主張」中任何一項
+- 不偏離 target_word_count ±25%（除非 structure 微調）
+- 不編造引用（每筆有可查驗 metadata）
+
+## audit_checklist.md
+
+本 skill 為「內容產出型」，**強制鏈式觸發 output-supervisor**。
